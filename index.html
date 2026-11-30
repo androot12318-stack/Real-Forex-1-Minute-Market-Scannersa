@@ -1,0 +1,286 @@
+
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>REAL FOREX SCANNER</title>
+<style>
+body{background:#10141c;color:#fff;font-family:Arial;margin:0;padding:15px}
+.card{background:#1b2230;padding:15px;margin:12px 0;border-radius:12px}
+h2{color:#39d98a}
+select,input,button{width:100%;padding:12px;margin:8px 0;border-radius:8px;border:0;font-size:16px}
+button{background:#28c784;color:#111;font-weight:bold}
+small{color:#aab3c5}
+.green{color:#40e69a}.red{color:#ff6565}
+</style>
+</head>
+<body>
+<h2>REAL FOREX SCANNER</h2>
+<small>1 Minute • Real Forex • Auto Analysis</small>
+
+<div class="card">
+<label>Select Market</label>
+<select id="pair">
+<option>EUR/USD</option>
+<option>GBP/USD</option>
+<option>USD/JPY</option>
+<option>AUD/USD</option>
+<option>USD/CAD</option>
+<option>EUR/JPY</option>
+<option>GBP/JPY</option>
+<option>EUR/GBP</option>
+<option>NZD/USD</option>
+<option>USD/CHF</option>
+</select>
+
+<label>Twelve Data API Key</label>
+<input id="apikey" placeholder="Enter your API key">
+
+<button onclick="scan()">SCAN NOW</button>
+<button onclick="start()">START AUTO SCAN</button>
+<button onclick="stop()">STOP</button>
+</div>
+
+<div class="card">
+<h3>Status</h3>
+<div id="status">Waiting...</div>
+<div id="clock"></div>
+</div>
+
+<div class="card">
+<h2 id="signal">WAIT</h2>
+<div id="confidence"></div>
+<div id="reason"></div>
+</div>
+
+<div class="card">
+<h3>Next Candle Estimate</h3>
+<div id="forecast">Waiting for data</div>
+</div>
+
+<div class="card">
+<h3>Indicators</h3>
+<div id="indicators">Waiting...</div>
+</div>
+
+<div class="card">
+<h3>Support / Resistance</h3>
+<div id="sr">Waiting...</div>
+</div>
+
+<div class="card">
+<h3>FVG</h3>
+<div id="fvg">Waiting...</div>
+</div>
+
+<div class="card">
+<h3>Recent Candles</h3>
+<div id="candles">Waiting...</div>
+</div>
+
+<script>
+let running=false;
+let timer=null;
+let lastScanMinute="";
+
+function stop(){
+ running=false;
+ clearInterval(timer);
+ document.getElementById("status").innerText="Auto scan stopped";
+}
+
+function start(){
+ if(!document.getElementById("apikey").value.trim()){
+  alert("API Key দিন");
+  return;
+ }
+ running=true;
+ document.getElementById("status").innerText="Auto scan started";
+ scan();
+ clearInterval(timer);
+ timer=setInterval(()=>{
+  let d=new Date();
+  document.getElementById("clock").innerText=
+   "Local time: "+d.toLocaleTimeString();
+  if(d.getSeconds()>=50){
+   let key=d.getHours()+":"+d.getMinutes();
+   if(key!==lastScanMinute){
+    lastScanMinute=key;
+    scan();
+   }
+  }
+ },1000);
+}
+
+async function scan(){
+ const key=document.getElementById("apikey").value.trim();
+ const pair=document.getElementById("pair").value.replace("/","");
+ if(!key){alert("API Key দিন");return;}
+ document.getElementById("status").innerText="Fetching market data...";
+ try{
+  const url="https://api.twelvedata.com/time_series?symbol="+pair+
+   "&interval=1min&outputsize=120&apikey="+encodeURIComponent(key);
+  const response=await fetch(url);
+  const data=await response.json();
+  if(data.status==="error"||!data.values){
+   throw new Error(data.message||"Data unavailable");
+  }
+  const candles=data.values.slice().reverse().map(c=>({
+   time:c.datetime,
+   open:+c.open,
+   high:+c.high,
+   low:+c.low,
+   close:+c.close,
+   volume:+(c.volume||0)
+  }));
+  analyze(candles);
+  document.getElementById("status").innerText=
+   "Data received • "+pair+" • "+new Date().toLocaleTimeString();
+ }catch(e){
+  document.getElementById("status").innerText="Error: "+e.message;
+ }
+}
+
+function ema(values,period){
+ let k=2/(period+1);
+ let out=[];
+ let v=values[0];
+ out.push(v);
+ for(let i=1;i<values.length;i++){
+  v=values[i]*k+v*(1-k);
+  out.push(v);
+ }
+ return out;
+}
+
+function rsi(values,period=14){
+ if(values.length<=period)return 50;
+ let up=0,down=0;
+ for(let i=values.length-period;i<values.length;i++){
+  let diff=values[i]-values[i-1];
+  if(diff>0)up+=diff;
+  else down-=diff;
+ }
+ if(down===0)return 100;
+ return 100-(100/(1+up/down));
+}
+
+function atr(c,period=14){
+ let trs=[];
+ for(let i=1;i<c.length;i++){
+  trs.push(Math.max(c[i].high-c[i].low,
+  Math.abs(c[i].high-c[i-1].close),
+  Math.abs(c[i].low-c[i-1].close)));
+ }
+ return trs.slice(-period).reduce((a,b)=>a+b,0)/Math.min(period,trs.length);
+}
+
+function analyze(c){
+ if(c.length<50)return;
+ let closes=c.map(x=>x.close);
+ let e20=ema(closes,20);
+ let e50=ema(closes,50);
+ let e200=ema(closes,Math.min(200,closes.length));
+ let rr=rsi(closes);
+ let a=atr(c);
+ let last=c[c.length-1];
+ let prev=c[c.length-2];
+
+ let macdLine=ema(closes,12).map((x,i)=>x-ema(closes,26)[i]);
+ let sig=ema(macdLine,9);
+ let macd=macdLine.at(-1);
+ let macdSignal=sig.at(-1);
+
+ let bbMid=ema(closes,20).at(-1);
+ let variance=closes.slice(-20).reduce((s,x)=>s+(x-bbMid)**2,0)/20;
+ let sd=Math.sqrt(variance);
+ let upper=bbMid+2*sd;
+ let lower=bbMid-2*sd;
+
+ let highs=c.slice(-20).map(x=>x.high);
+ let lows=c.slice(-20).map(x=>x.low);
+ let resistance=Math.max(...highs);
+ let support=Math.min(...lows);
+
+ let score=0;
+ if(e20.at(-1)>e50.at(-1))score++;
+ else score--;
+ if(last.close>e20.at(-1))score++;
+ else score--;
+ if(e50.at(-1)>e200.at(-1))score++;
+ else score--;
+ if(macd>macdSignal)score++;
+ else score--;
+ if(rr>50)score++;
+ else score--;
+
+ let direction="NO TRADE";
+ if(score>=3 && rr<75)direction="UP";
+ if(score<=-3 && rr>25)direction="DOWN";
+
+ let body=Math.abs(last.close-last.open);
+ let wickUp=last.high-Math.max(last.open,last.close);
+ let wickDown=Math.min(last.open,last.close)-last.low;
+ let candleColor=last.close>=last.open?"GREEN":"RED";
+
+ let nextBody=Math.max(a*.15,Math.min(a*.7,body));
+ let projected=direction==="UP"?last.close+nextBody:
+ direction==="DOWN"?last.close-nextBody:last.close;
+
+ let gap="";
+ for(let i=c.length-3;i>=Math.max(2,c.length-15);i--){
+  if(c[i].low>c[i-2].high){
+   gap="Bullish FVG: "+c[i-2].high+" - "+c[i].low;
+   break;
+  }
+  if(c[i].high<c[i-2].low){
+   gap="Bearish FVG: "+c[i].high+" - "+c[i-2].low;
+   break;
+  }
+ }
+ if(!gap)gap="No recent 3-candle gap detected";
+
+ document.getElementById("signal").innerText=direction;
+ document.getElementById("signal").className=
+ direction==="UP"?"green":direction==="DOWN"?"red":"";
+ document.getElementById("confidence").innerText=
+ "Indicator agreement score: "+Math.abs(score)+"/5 (not probability)";
+ document.getElementById("reason").innerText=
+ "Direction is a heuristic estimate, not a reliable prediction.";
+
+ document.getElementById("forecast").innerHTML=
+ "Last candle: "+candleColor+"<br>"+
+ "Last close: "+last.close+"<br>"+
+ "Estimated next body: "+nextBody.toFixed(6)+"<br>"+
+ "Estimated next close: "+projected.toFixed(6)+"<br>"+
+ "ATR range reference: "+a.toFixed(6)+"<br>"+
+ "Upper wick last candle: "+wickUp.toFixed(6)+"<br>"+
+ "Lower wick last candle: "+wickDown.toFixed(6)+"<br>"+
+ "Direction estimate: "+direction;
+
+ document.getElementById("indicators").innerHTML=
+ "EMA 20: "+e20.at(-1).toFixed(6)+"<br>"+
+ "EMA 50: "+e50.at(-1).toFixed(6)+"<br>"+
+ "EMA 200 (available data): "+e200.at(-1).toFixed(6)+"<br>"+
+ "RSI 14: "+rr.toFixed(2)+"<br>"+
+ "MACD: "+macd.toFixed(6)+"<br>"+
+ "MACD signal: "+macdSignal.toFixed(6)+"<br>"+
+ "BB Upper: "+upper.toFixed(6)+"<br>"+
+ "BB Middle: "+bbMid.toFixed(6)+"<br>"+
+ "BB Lower: "+lower.toFixed(6)+"<br>"+
+ "ATR 14: "+a.toFixed(6)+"<br>"+
+ "Volume: "+(last.volume||"Not supplied");
+
+ document.getElementById("sr").innerHTML=
+ "Support: "+support+"<br>Resistance: "+resistance;
+
+ document.getElementById("fvg").innerText=gap;
+
+ document.getElementById("candles").innerText=
+ c.slice(-5).map(x=>
+ x.close>=x.open?"GREEN":"RED").join(" → ");
+}
+</script>
+</body>
+</html>
